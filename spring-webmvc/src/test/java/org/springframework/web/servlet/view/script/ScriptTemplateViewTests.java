@@ -54,6 +54,10 @@ import static org.mockito.BDDMockito.*;
  */
 public class ScriptTemplateViewTests {
 
+	private static final String CLASSPATH_SCRIPT_LOCATION = "classpath:org/springframework/web/servlet/view/script/";
+
+	private static final String OUTSIDE_LOCATION = "classpath:org/springframework/web/servlet/view/testviews.properties";
+
 	private ScriptTemplateView view;
 
 	private ScriptTemplateConfigurer configurer;
@@ -229,6 +233,79 @@ public class ScriptTemplateViewTests {
 		assertEquals("foo", response.getContentAsString());
 	}
 
+	@Test  // CVE-2026-22737
+	public void getResourceRejectsRelativeTraversal() {
+		initViewWithResourceLoaderPath(CLASSPATH_SCRIPT_LOCATION);
+
+		// Sanity check: the traversal target does exist, one level above the configured location.
+		assertTrue(this.wac.getResource(OUTSIDE_LOCATION).exists());
+		// A template inside the configured location is still resolved.
+		assertNotNull(this.view.getResource("empty.txt"));
+
+		assertNull(this.view.getResource("../testviews.properties"));
+		assertNull(this.view.getResource("nashorn/../../testviews.properties"));
+		assertNull(this.view.getResource("/../testviews.properties"));
+		assertNull(this.view.getResource("  /  /../testviews.properties"));
+	}
+
+	@Test  // CVE-2026-22737
+	public void getResourceRejectsBackslashTraversal() {
+		initViewWithResourceLoaderPath(CLASSPATH_SCRIPT_LOCATION);
+
+		assertNull(this.view.getResource("..\\testviews.properties"));
+	}
+
+	@Test  // CVE-2026-22737
+	public void getResourceRejectsRelativeTraversalWithFileLocation() {
+		initViewWithResourceLoaderPath(scriptDirectoryUrl());
+
+		// A template inside the configured location is still resolved.
+		assertNotNull(this.view.getResource("empty.txt"));
+
+		assertNull(this.view.getResource("../testviews.properties"));
+	}
+
+	@Test  // CVE-2026-22737
+	public void getResourceRejectsEncodedTraversalWithFileLocation() {
+		initViewWithResourceLoaderPath(scriptDirectoryUrl());
+
+		assertNull(this.view.getResource("%2e%2e/testviews.properties"));
+		assertNull(this.view.getResource("%252e%252e/testviews.properties"));
+	}
+
+	@Test  // CVE-2026-22737
+	public void getResourceRejectsUrlAndPrefixedLocations() throws Exception {
+		initViewWithResourceLoaderPath(CLASSPATH_SCRIPT_LOCATION);
+
+		// Absolute / URL-prefixed locations that escape the configured location are
+		// blocked by the under-location containment check, even though they are not
+		// rejected outright as input paths.
+		assertNull(this.view.getResource(OUTSIDE_LOCATION));
+		assertNull(this.view.getResource(this.wac.getResource(OUTSIDE_LOCATION).getURL().toString()));
+		assertNull(this.view.getResource("file:/etc/passwd"));
+		assertNull(this.view.getResource("url:file:/etc/passwd"));
+	}
+
+	@Test  // CVE-2026-22737
+	public void getResourceRejectsEmptyAndProtectedLocations() {
+		initViewWithResourceLoaderPath(CLASSPATH_SCRIPT_LOCATION);
+
+		assertNull(this.view.getResource(""));
+		assertNull(this.view.getResource("   "));
+		assertNull(this.view.getResource("../../../../../WEB-INF/web.xml"));
+		assertNull(this.view.getResource("../../../../../META-INF/MANIFEST.MF"));
+	}
+
+	@Test  // CVE-2026-22737
+	public void getResourceAllowsWebJarsAndMetaInfLocations() {
+		initViewWithResourceLoaderPath(CLASSPATH_SCRIPT_LOCATION);
+
+		// Scripts shipped in WebJars are loaded from "META-INF/resources/webjars/..."
+		// through the implicit root location, which must keep resolving.
+		assertNotNull(this.view.getResource("/META-INF/resources/webjars/sealtest/1.0/sealtest.js"));
+		assertNotNull(this.view.getResource("META-INF/resources/webjars/sealtest/1.0/sealtest.js"));
+	}
+
 	@Test // SPR-13379
 	public void contentType() throws Exception {
 		MockServletContext servletContext = new MockServletContext();
@@ -262,6 +339,22 @@ public class ScriptTemplateViewTests {
 
 	}
 
+
+	private void initViewWithResourceLoaderPath(String resourceLoaderPath) {
+		this.wac.setServletContext(new MockServletContext());
+		this.wac.refresh();
+		this.view.setEngine(mock(InvocableScriptEngine.class));
+		this.view.setRenderFunction("render");
+		this.view.setResourceLoaderPath(resourceLoaderPath);
+		this.view.setApplicationContext(this.wac);
+	}
+
+	private String scriptDirectoryUrl() {
+		// Derived from a known resource so that the "file:" URL points at the test resources
+		// output directory rather than at the (same-named) test classes directory.
+		String url = getClass().getResource("/org/springframework/web/servlet/view/script/empty.txt").toString();
+		return url.substring(0, url.lastIndexOf('/') + 1);
+	}
 
 	private interface InvocableScriptEngine extends ScriptEngine, Invocable {
 	}

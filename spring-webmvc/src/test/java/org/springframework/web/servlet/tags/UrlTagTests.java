@@ -200,6 +200,16 @@ public class UrlTagTests extends AbstractTagTests {
 	}
 
 	@Test
+	public void setJavaScriptEscapeTrueWithTemplateLiteral() throws JspException {
+		tag.setValue("url/`${alert(1)}`");
+		tag.setVar("var");
+		tag.setJavaScriptEscape(true);
+		tag.doStartTag();
+		tag.doEndTag();
+		assertEquals("url\\/\\u0060\\u0024{alert(1)}\\u0060", context.getAttribute("var"));
+	}
+
+	@Test
 	public void createQueryStringNoParams() throws JspException {
 		List<Param> params = new LinkedList<>();
 		Set<String> usedParams = new HashSet<>();

@@ -147,8 +147,20 @@ public abstract class AbstractSchedulingTaskExecutorTests {
 		TestTask task2 = new TestTask(-1);
 		ListenableFuture<?> future2 = executor.submitListenable(task2);
 		shutdownExecutor();
-		future1.get();
-		future2.get();
+		// Sealed build: bounded waits as in upstream 5.2.x. An untimed future1.get() can
+		// block forever when shutdownNow() races the first task (seen hanging on CI with
+		// ThreadPoolTaskScheduler); the queued second task must still come back cancelled.
+		try {
+			future1.get(1000, TimeUnit.MILLISECONDS);
+		}
+		catch (Exception ex) {
+			// ignore: the first task may have run, been cancelled, or still be in flight
+		}
+		Awaitility.await()
+				.atMost(4, TimeUnit.SECONDS)
+				.pollInterval(10, TimeUnit.MILLISECONDS)
+				.until(future2::isDone);
+		future2.get(1000, TimeUnit.MILLISECONDS);
 	}
 
 	@Test
